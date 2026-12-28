@@ -1,0 +1,22 @@
+name: OCR quality checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install English OCR engine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+          tesseract --version
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.test_portfolio
+      - run: python -m tools.test_hardening
+      - run: python -m py_compile app.py document.py pipeline.py web_app.py generate_demo.py tools/test_portfolio.py tools/test_hardening.py
+      - run: node --check web/app.js
