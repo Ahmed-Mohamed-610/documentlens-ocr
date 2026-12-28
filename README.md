@@ -2,6 +2,14 @@
 
 A local image enhancement and OCR workbench derived from a Computer Vision **team coursework** project. This public-facing portfolio revision was built with AI assistance. The original OpenCV filter pipeline and Tesseract OCR implementation remain the foundation; the revision adds a responsive browser workbench, improved desktop controls, a reproducible synthetic demo and additional tests. See [project attribution](TEAM.md).
 
+## Interface preview
+
+![Actual DocumentLens workbench](docs/actual-interface.jpg)
+
+*Actual before/after output on one self-authored synthetic page in the earlier verified run. The public demo uses a different synthetic seed; this is not a general accuracy benchmark.*
+
+[Explore the full portfolio](https://ahmed-khater-datafolio.workspace-934913.chatgpt.site/#projects).
+
 ## Features
 
 - Before/after image comparisons and OCR text; grayscale, Otsu and adaptive threshold modes.
