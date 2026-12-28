@@ -1,5 +1,7 @@
 # DocumentLens — Book Page Enhancement & OCR
 
+[![Automated verification](https://github.com/Ahmed-Mohamed-610/documentlens-ocr/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/Ahmed-Mohamed-610/documentlens-ocr/actions/workflows/quality.yml)
+
 A local image enhancement and OCR workbench derived from a Computer Vision **team coursework** project. This repository presents a tested portfolio revision of that project. The original OpenCV filter pipeline and Tesseract OCR implementation remain the foundation; the revision adds a responsive browser workbench, improved desktop controls, a reproducible synthetic demo and additional tests. See [project attribution](TEAM.md).
 
 ## Interface preview
