@@ -11,6 +11,7 @@ from pipeline import CFG, process_page, binarize
 
 ROOT = Path(__file__).resolve().parent
 OCR_CONFIG = "--oem 3 --psm 4"
+OCR_TIMEOUT_SECONDS = 30
 if not shutil.which("tesseract") and sys.platform == "win32":
     for base in (os.environ.get("ProgramFiles",r"C:\Program Files"),os.environ.get("ProgramFiles(x86)",r"C:\Program Files (x86)")):
         exe=Path(base)/"Tesseract-OCR"/"tesseract.exe"
@@ -54,7 +55,7 @@ def upright(img):
         return img,0
     def score(a):
         b=resize(a,900)
-        t=pytesseract.image_to_data(b,lang="eng",config="--oem 3 --psm 6",output_type=pytesseract.Output.DICT)
+        t=pytesseract.image_to_data(b,lang="eng",config="--oem 3 --psm 6",output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS)
         return sum(sum(c.isalnum() for c in word)*max(0,float(conf))/100
                    for word,conf in zip(t["text"],t["conf"]) if word.strip())
     candidates=[(d,rotate(img,d)) for d in [0,90,180,270]]
@@ -73,7 +74,7 @@ def prepare(img,orientation="Auto"):
 
 def ocr(img):
     if img.ndim==3: img=cv2.cvtColor(img,cv2.COLOR_BGR2RGB)
-    return pytesseract.image_to_string(img,lang="eng",config=OCR_CONFIG)
+    return pytesseract.image_to_string(img,lang="eng",config=OCR_CONFIG,timeout=OCR_TIMEOUT_SECONDS)
 
 def normalize(text):
     return " ".join(text.replace("\ufeff","").split())

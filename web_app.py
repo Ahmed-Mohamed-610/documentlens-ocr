@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import time
+import threading
 from urllib.parse import urlsplit
 import webbrowser
 import cv2
@@ -21,6 +22,8 @@ OUTPUT_MODES = {'Grayscale', 'Otsu', 'Adaptive'}
 MAX_IMAGE_BYTES = 18_000_000
 MAX_JSON_BYTES = 25_000_000
 MAX_PIXELS = 40_000_000
+MAX_CONCURRENT_JOBS = 2
+_slots = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
 
 
 def encode_png(image) -> str:
@@ -114,7 +117,17 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, payload, status=200):
         self.send_content(json.dumps(payload, ensure_ascii=False).encode(), 'application/json; charset=utf-8', status)
 
+    def validate_local_host(self):
+        # Do not trust arbitrary Host headers, including DNS-rebinding requests.
+        port = self.server.server_port
+        if self.headers.get('Host') not in {f'127.0.0.1:{port}', f'localhost:{port}'}:
+            self.send_json({'error': 'Use the local DocumentLens address.'}, 403)
+            return False
+        return True
+
     def do_GET(self):
+        if not self.validate_local_host():
+            return
         path = urlsplit(self.path).path
         if path == '/api/health':
             self.send_json({'status': 'ok', 'engine': 'Original OpenCV + Tesseract pipeline'})
@@ -125,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Not found'}, 404)
 
     def do_POST(self):
+        if not self.validate_local_host():
+            return
         if urlsplit(self.path).path != '/api/process':
             self.send_json({'error': 'Not found'}, 404)
             return
@@ -142,14 +157,22 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 < length <= MAX_JSON_BYTES:
             self.send_json({'error': 'Request too large or invalid.'}, 413)
             return
+        if not _slots.acquire(blocking=False):
+            self.send_json({'error': 'Processing capacity reached. Try again shortly.'}, 503)
+            return
         try:
+            self.connection.settimeout(20)
             payload = json.loads(self.rfile.read(length))
             self.send_json(process(payload))
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             self.send_json({'error': str(exc)}, 400)
+        except TimeoutError:
+            self.send_json({'error': 'Request timed out.'}, 408)
         except Exception as exc:
             self.log_error('Processing failed: %s', type(exc).__name__)
             self.send_json({'error': 'The OCR engine could not process this page. Check that Tesseract and English language data are installed.'}, 500)
+        finally:
+            _slots.release()
 
     def log_message(self, format, *args):
         # Do not log OCR text, uploaded filenames, or image bytes.

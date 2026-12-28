@@ -77,6 +77,24 @@ class PortfolioTests(unittest.TestCase):
         self.assertTrue(set(np.unique(np.array(image))).issubset({0,255}))
         self.assertGreater(len(result['enhanced_text'].strip()), 20)
 
+    def test_05_block_rebinding_and_limit_concurrency(self):
+        from web_app import _slots, MAX_CONCURRENT_JOBS
+        self.assertIn('local', self.post({'demo': True}, expected=403,
+            headers={'Host':'attacker.invalid', 'Origin':'http://attacker.invalid'})['error'])
+        request = Request(self.url+'/api/health', headers={'Host': 'attacker.invalid'})
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 403)
+        for _ in range(MAX_CONCURRENT_JOBS):
+            self.assertTrue(_slots.acquire(blocking=False))
+        try:
+            self.assertIn('capacity', self.post({'demo': True}, expected=503)['error'])
+        finally:
+            for _ in range(MAX_CONCURRENT_JOBS):
+                _slots.release()
+        self.assertEqual(self.post({'image':'not!base64'}, expected=400)['error'],
+                         'The uploaded image could not be decoded.')
+
     def test_04_validation_and_cross_origin(self):
         self.assertIn('valid', self.post({'demo':True,'mode':'unknown'},expected=400)['error'])
         self.assertIn('decoded', self.post({'image':'not!base64'},expected=400)['error'])
