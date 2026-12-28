@@ -1,0 +1,24 @@
+# Python/runtime artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+# Generated synthetic and OCR output; reproduce with the bundled scripts
+/demo_data/*.png
+/evidence/
+# The original private coursework dataset/report is deliberately excluded
+/dataset/
+/outputs/
+/Report*.pdf
+*.ipynb_checkpoints/
+# Private settings / secrets / local tools
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+.DS_Store
+Thumbs.db

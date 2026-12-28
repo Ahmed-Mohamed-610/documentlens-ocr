@@ -1,0 +1,9 @@
+DOCUMENTLENS STUDY NOTES
+Every clear page starts with a useful question.
+Collect the document and inspect its condition.
+Remove uneven lighting and correct page rotation.
+Preserve letters before extracting readable text.
+Compare the output with an independent reference.
+Measure character errors rather than guessing.
+Report the observed result and its limitations.
+A single page is a demonstration, not a benchmark.
