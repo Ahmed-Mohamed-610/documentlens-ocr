@@ -20,13 +20,18 @@ function resetResult() {
 }
 function chip(text) { const node = document.createElement('span'); node.className = 'chip'; node.textContent = text; return node; }
 function invalidate() { generation++; if (activeRequest) activeRequest.abort(); activeRequest = null; setBusy(false); resetResult(); }
+function clearSession() {
+  invalidate(); selection = null; controls.reference.value = ''; controls.reference.readOnly = false; controls.file.value = '';
+  $('filename').textContent = 'No source selected'; $('clear').disabled = true;
+  setBusy(false); status('Session cleared. Choose another image or the bundled sample.');
+}
 function selectFile(file) {
   if (!file) return;
-  invalidate(); selection = null; controls.reference.value = '';
+  invalidate(); selection = null; controls.reference.value = ''; controls.reference.readOnly = false; $('clear').disabled = true;
   if (file.size > 18000000) { $('filename').textContent = 'No source selected'; status('The image exceeds 18 MB. Choose a smaller image.', true); setBusy(false); return; }
-  selection = { demo: false, file }; $('filename').textContent = file.name; status('Ready. Select the options and run the pipeline.'); setBusy(false);
+  selection = { demo: false, file }; $('clear').disabled = false; $('filename').textContent = file.name; status('Ready. Select the options and run the pipeline.'); setBusy(false);
 }
-function selectDemo() { invalidate(); selection = { demo: true }; controls.reference.value = ''; $('filename').textContent = 'challenge.png · bundled synthetic sample'; status('Synthetic reference included. Processing the sample…'); setBusy(false); run(); }
+function selectDemo() { invalidate(); selection = { demo: true }; controls.reference.value = ''; controls.reference.readOnly = true; $('clear').disabled = false; $('filename').textContent = 'challenge.png · bundled synthetic sample'; status('Synthetic reference included. Processing the sample…'); setBusy(false); run(); }
 function readBase64(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = reject; reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.readAsDataURL(file); }); }
 function render(data) {
   lastResult = data;
@@ -35,7 +40,7 @@ function render(data) {
   $('cerbefore').textContent = data.metrics ? percent(data.metrics.cer_before) : 'N/A';
   $('cerafter').textContent = data.metrics ? percent(data.metrics.cer_after) : 'N/A';
   $('elapsed').textContent = data.seconds.toFixed(2) + 's';
-  $('metadata').textContent = `${data.filename} · ${data.size.width} × ${data.size.height} · Orientation ${data.orientation}° · ${data.mode}`;
+  $('metadata').textContent = `${data.filename} · ${data.size.width} × ${data.size.height} source · ${data.enhanced_size.width} × ${data.enhanced_size.height} output · Orientation ${data.orientation}° · ${data.mode}`;
   $('steps').replaceChildren(...(data.steps.length ? data.steps : ['No additional filters']).map(chip));
   $('metricnote').textContent = data.metrics ? `Reference-backed result for this page only. WER: ${percent(data.metrics.wer_before)} → ${percent(data.metrics.wer_after)}. The input is orientation/size normalized before OCR.` : 'No reference text supplied; CER and WER cannot be calculated. OCR text is shown without an accuracy claim.';
   if (data.demo) controls.reference.value = data.reference;
@@ -64,8 +69,10 @@ $('dropzone').addEventListener('click', () => controls.file.click());
 controls.file.addEventListener('change', () => { selectFile(controls.file.files[0]); controls.file.value=''; });
 for (const name of ['dragenter','dragover']) $('dropzone').addEventListener(name, event => { event.preventDefault(); $('dropzone').classList.add('drag'); });
 for (const name of ['dragleave','drop']) $('dropzone').addEventListener(name, event => { event.preventDefault(); $('dropzone').classList.remove('drag'); if (name === 'drop') selectFile(event.dataTransfer.files[0]); });
-controls.demo.addEventListener('click', selectDemo); controls.run.addEventListener('click', run);
-for (const el of [controls.orientation, controls.mode, controls.reference]) el.addEventListener('change', () => { if (selection) { invalidate(); status('Settings changed. Run again to refresh the comparison.'); } });
+controls.demo.addEventListener('click', selectDemo); controls.run.addEventListener('click', run); $('clear').addEventListener('click', clearSession);
+function settingsChanged() { if (selection) { invalidate(); status('Settings changed. Run again to refresh the comparison.'); } }
+for (const el of [controls.orientation, controls.mode]) el.addEventListener('change', settingsChanged);
+controls.reference.addEventListener('input', settingsChanged);
 $('copyraw').addEventListener('click', () => copy('rawtext').then(() => status('Original text copied.')).catch(() => status('Copy failed; select the text manually.', true)));
 $('copyenhanced').addEventListener('click', () => copy('enhancedtext').then(() => status('Enhanced text copied.')).catch(() => status('Copy failed; select the text manually.', true)));
 $('saveimage').addEventListener('click', () => { if (!lastResult) return; const decoded = Uint8Array.from(atob(lastResult.enhanced_image), value => value.charCodeAt(0)); save('enhanced.png', new Blob([decoded], {type:'image/png'})); });
