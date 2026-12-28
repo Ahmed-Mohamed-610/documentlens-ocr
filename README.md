@@ -1,6 +1,6 @@
 # DocumentLens — Book Page Enhancement & OCR
 
-A local image enhancement and OCR workbench derived from a Computer Vision **team coursework** project. This public-facing portfolio revision was built with AI assistance. The original OpenCV filter pipeline and Tesseract OCR implementation remain the foundation; the revision adds a responsive browser workbench, improved desktop controls, a reproducible synthetic demo and additional tests. See [project attribution](TEAM.md).
+A local image enhancement and OCR workbench derived from a Computer Vision **team coursework** project. This repository presents a tested portfolio revision of that project. The original OpenCV filter pipeline and Tesseract OCR implementation remain the foundation; the revision adds a responsive browser workbench, improved desktop controls, a reproducible synthetic demo and additional tests. See [project attribution](TEAM.md).
 
 ## Interface preview
 
@@ -8,7 +8,7 @@ A local image enhancement and OCR workbench derived from a Computer Vision **tea
 
 *Actual before/after output on one self-authored synthetic page in the earlier verified run. The public demo uses a different synthetic seed; this is not a general accuracy benchmark.*
 
-[Explore the full portfolio](https://ahmed-khater-datafolio.workspace-934913.chatgpt.site/#projects).
+[Explore the full portfolio](https://ahmed-mohamed-610.github.io/portfolio/#projects).
 
 ## Features
 
