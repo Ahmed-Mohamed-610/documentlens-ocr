@@ -43,9 +43,22 @@ def page_quad(image):
 def warp_page(image, quad):
     """Map four corners to a rectangular page."""
     sums, diffs = quad.sum(axis=1), np.diff(quad, axis=1).ravel()
-    tl, tr, br, bl = quad[np.argmin(sums)], quad[np.argmin(diffs)], quad[np.argmax(sums)], quad[np.argmax(diffs)]
+    indices = [np.argmin(sums), np.argmin(diffs), np.argmax(sums), np.argmax(diffs)]
+    if len(set(indices)) != 4:
+        # A rotated/diamond-shaped quad can share an extreme on the sum/difference
+        # axes. Sort the four distinct corners around the center instead.
+        center = quad.mean(axis=0)
+        around = np.arctan2(quad[:,1]-center[1], quad[:,0]-center[0])
+        ordered = quad[np.argsort(around)]
+        start = int(np.argmin(ordered.sum(axis=1)))
+        ordered = np.roll(ordered, -start, axis=0)
+        tl, tr, br, bl = ordered
+    else:
+        tl, tr, br, bl = quad[indices]
     w = int(max(np.linalg.norm(br-bl), np.linalg.norm(tr-tl)))
     h = int(max(np.linalg.norm(tr-br), np.linalg.norm(tl-bl)))
+    if min(w,h) < 2 or len(np.unique([tl,tr,br,bl], axis=0)) != 4:
+        return None
     target = np.float32([[0,0], [w-1,0], [w-1,h-1], [0,h-1]])
     transform = cv2.getPerspectiveTransform(np.float32([tl, tr, br, bl]), target)
     return cv2.warpPerspective(image, transform, (w, h))
@@ -59,13 +72,19 @@ def deskew(gray, angle, interpolation=cv2.INTER_CUBIC, border=cv2.BORDER_REPLICA
 
 def skew_angle(gray):
     """Search for the rotation with the sharpest horizontal ink profile."""
+    # Blank and uniformly shaded pages have no text-line angle.
+    if int(gray.max()) - int(gray.min()) < 2:
+        return 0.0
     ink = 255 - cv2.resize(gray, None, fx=.35, fy=.35, interpolation=cv2.INTER_AREA)
     def score(angle):
         rot = deskew(ink, angle, cv2.INTER_LINEAR, cv2.BORDER_CONSTANT)
         return float(np.var(np.diff(rot.sum(axis=1, dtype=np.float64))))
     limit = CFG["skew_limit"]
-    coarse = max(np.arange(-limit, limit + .01, 2), key=score)
-    return float(max(np.arange(coarse-2, coarse+2.01, .25), key=score))
+    # Prefer the smaller rotation when profiles tie. Clamp refinement to the same
+    # documented maximum; previously an endpoint could be refined to ±10°.
+    rank = lambda angle: (score(angle), -abs(angle))
+    coarse = max(np.arange(-limit, limit + .01, 2), key=rank)
+    return float(max(np.arange(max(-limit,coarse-2),min(limit,coarse+2)+.01,.25),key=rank))
 
 
 # 2. Illumination and contrast
@@ -235,7 +254,7 @@ def process_page(image):
     quad = page_quad(image)
     if quad is not None:
         warped = warp_page(image, quad)
-        if min(warped.shape[:2]) > 200:
+        if warped is not None and min(warped.shape[:2]) > 200:
             image = warped
             steps.append("perspective")
     mask = paper_mask(image)
@@ -244,7 +263,7 @@ def process_page(image):
     if abs(angle) > CFG["skew_on"]:
         gray = deskew(gray, angle)
         if mask is not None:
-            mask = deskew(mask, angle)
+            mask = deskew(mask, angle, cv2.INTER_NEAREST)
         steps.append("deskew %.1f" % angle)
     # Frequency correction precedes spatial denoising.
     peaks = periodic_peaks(gray)

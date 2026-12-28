@@ -12,6 +12,30 @@ from pipeline import CFG, process_page, binarize
 ROOT = Path(__file__).resolve().parent
 OCR_CONFIG = "--oem 3 --psm 4"
 OCR_TIMEOUT_SECONDS = 30
+MIN_PAGE_SIDE = 40
+MAX_PAGE_PIXELS = 40_000_000
+
+
+class OCRTimeoutError(RuntimeError):
+    """A Tesseract invocation exceeded its configured deadline."""
+
+
+def _ocr_call(method, image, **kwargs):
+    try:
+        return method(image, timeout=OCR_TIMEOUT_SECONDS, **kwargs)
+    except RuntimeError as exc:
+        if str(exc) == "Tesseract process timeout":
+            raise OCRTimeoutError("The OCR engine timed out. Try a smaller page or select Upright manually.") from exc
+        raise
+
+
+def validate_dimensions(width, height):
+    """Reject pages too small or so narrow that normalization loses a page axis."""
+    if min(width, height) < MIN_PAGE_SIDE or width * height > MAX_PAGE_PIXELS:
+        raise ValueError("Use a page between 40 x 40 and 40 megapixels.")
+    scale = min(1.0, CFG["max_side"] / max(width, height))
+    if round(min(width, height) * scale) < MIN_PAGE_SIDE:
+        raise ValueError("The page is too narrow after resizing. Crop it to a readable page.")
 if not shutil.which("tesseract") and sys.platform == "win32":
     for base in (os.environ.get("ProgramFiles",r"C:\Program Files"),os.environ.get("ProgramFiles(x86)",r"C:\Program Files (x86)")):
         exe=Path(base)/"Tesseract-OCR"/"tesseract.exe"
@@ -25,8 +49,7 @@ def read_image(path):
     img = cv2.imdecode(data, cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError(f"Cannot read image: {path}")
-    if min(img.shape[:2]) < 40:
-        raise ValueError("Image is too small; use a page at least 40 x 40 pixels.")
+    validate_dimensions(img.shape[1], img.shape[0])
     return img
 
 def write_image(path, image):
@@ -40,7 +63,7 @@ def write_image(path, image):
 def resize(img, max_side):
     h,w=img.shape[:2]
     f=min(1,max_side/max(h,w))
-    return img if f==1 else cv2.resize(img,(round(w*f),round(h*f)),interpolation=cv2.INTER_AREA)
+    return img if f==1 else cv2.resize(img,(max(1,round(w*f)),max(1,round(h*f))),interpolation=cv2.INTER_AREA)
 
 def rotate(img, degrees):
     if degrees==0: return img
@@ -55,7 +78,7 @@ def upright(img):
         return img,0
     def score(a):
         b=resize(a,900)
-        t=pytesseract.image_to_data(b,lang="eng",config="--oem 3 --psm 6",output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS)
+        t=_ocr_call(pytesseract.image_to_data,b,lang="eng",config="--oem 3 --psm 6",output_type=pytesseract.Output.DICT)
         return sum(sum(c.isalnum() for c in word)*max(0,float(conf))/100
                    for word,conf in zip(t["text"],t["conf"]) if word.strip())
     candidates=[(d,rotate(img,d)) for d in [0,90,180,270]]
@@ -65,6 +88,9 @@ def upright(img):
     return (best[2],best[1]) if best[0]>1.10*max(1,ranked[0][0]) else (img,0)
 
 def prepare(img,orientation="Auto"):
+    validate_dimensions(img.shape[1], img.shape[0])
+    # Normalize before automatic OCR scoring (avoid full-resolution rotated copies).
+    img = resize(img, CFG["max_side"])
     if orientation=="Auto":
         img,d=upright(img)
     else:
@@ -74,7 +100,7 @@ def prepare(img,orientation="Auto"):
 
 def ocr(img):
     if img.ndim==3: img=cv2.cvtColor(img,cv2.COLOR_BGR2RGB)
-    return pytesseract.image_to_string(img,lang="eng",config=OCR_CONFIG,timeout=OCR_TIMEOUT_SECONDS)
+    return _ocr_call(pytesseract.image_to_string,img,lang="eng",config=OCR_CONFIG)
 
 def normalize(text):
     return " ".join(text.replace("\ufeff","").split())

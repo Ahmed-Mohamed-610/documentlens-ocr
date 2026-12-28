@@ -14,16 +14,17 @@ from urllib.parse import urlsplit
 import webbrowser
 import cv2
 import numpy as np
-from document import run_document, scores, read_image, reference_path
+from document import run_document, scores, read_image, normalize, validate_dimensions, OCRTimeoutError
 
 ROOT = Path(__file__).resolve().parent
 ORIENTATIONS = {'Auto', 'Upright', '90 CW', '180', '90 CCW'}
 OUTPUT_MODES = {'Grayscale', 'Otsu', 'Adaptive'}
 MAX_IMAGE_BYTES = 18_000_000
 MAX_JSON_BYTES = 25_000_000
-MAX_PIXELS = 40_000_000
+IMAGE_FORMATS = {"PNG", "JPEG", "TIFF", "BMP", "WEBP"}
 MAX_CONCURRENT_JOBS = 2
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
+_demo_lock = threading.Lock()
 
 
 def encode_png(image) -> str:
@@ -47,13 +48,18 @@ def decode_image(encoded: str):
     from PIL import Image, UnidentifiedImageError
     try:
         with Image.open(BytesIO(data)) as probe:
-            if probe.width * probe.height > MAX_PIXELS or min(probe.size) < 40:
-                raise ValueError('Use a page between 40 x 40 and 40 megapixels.')
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+            if probe.format not in IMAGE_FORMATS:
+                raise ValueError('Choose a PNG, JPEG, TIFF, BMP or WebP image.')
+            validate_dimensions(probe.width, probe.height)
+            if getattr(probe, 'n_frames', 1) != 1:
+                raise ValueError('Use a single-page image. Export one frame or TIFF page first.')
+            probe.verify()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, EOFError) as exc:
         raise ValueError('This image format or resolution could not be decoded.') from exc
     image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError('The image is damaged or not supported.')
+    validate_dimensions(image.shape[1], image.shape[0])
     return image
 
 
@@ -67,11 +73,14 @@ def process(payload: dict) -> dict:
     is_demo = payload.get('demo') is True
     if is_demo:
         path = ROOT / 'demo_data' / 'challenge.png'
-        if not path.exists():
-            from generate_demo import main as generate_sample
-            generate_sample()
-        image = read_image(path)
-        reference = (ROOT / 'demo_data' / 'challenge.txt').read_text(encoding='utf-8')
+        # First-use generation is shared by concurrent requests. Publish no
+        # intermediate image to another processing job in this server.
+        with _demo_lock:
+            if not path.exists():
+                from generate_demo import main as generate_sample
+                generate_sample()
+            image = read_image(path)
+            reference = (ROOT / 'demo_data' / 'challenge.txt').read_text(encoding='utf-8')
         filename = 'challenge.png (bundled synthetic demo)'
     else:
         image = decode_image(payload.get('image', ''))
@@ -83,7 +92,7 @@ def process(payload: dict) -> dict:
     result = run_document(image, orientation, output_mode=mode)
     elapsed = round(time.perf_counter() - start, 2)
     metrics = None
-    if reference.strip():
+    if normalize(reference):
         before = scores(reference, result['raw_text'])
         after = scores(reference, result['enhanced_text'])
         metrics = {'cer_before': before[0], 'cer_after': after[0],
@@ -92,6 +101,8 @@ def process(payload: dict) -> dict:
         'filename': filename, 'demo': is_demo, 'orientation': result['rotation'],
         'mode': mode, 'steps': result['steps'], 'seconds': elapsed,
         'size': {'width': int(image.shape[1]), 'height': int(image.shape[0])},
+        'prepared_size': {'width': int(result['prepared'].shape[1]), 'height': int(result['prepared'].shape[0])},
+        'enhanced_size': {'width': int(result['enhanced'].shape[1]), 'height': int(result['enhanced'].shape[0])},
         'raw_image': encode_png(result['prepared']),
         'enhanced_image': encode_png(result['enhanced']),
         'raw_text': result['raw_text'], 'enhanced_text': result['enhanced_text'],
@@ -104,6 +115,10 @@ class Handler(BaseHTTPRequestHandler):
               '/styles.css': ('styles.css', 'text/css; charset=utf-8'),
               '/app.js': ('app.js', 'text/javascript; charset=utf-8')}
 
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(20)
+
     def send_content(self, content: bytes, content_type: str, status=200):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
@@ -111,8 +126,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-        self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.end_headers()
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def send_json(self, payload, status=200):
         self.send_content(json.dumps(payload, ensure_ascii=False).encode(), 'application/json; charset=utf-8', status)
@@ -150,6 +168,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != 'application/json':
             self.send_json({'error': 'Expected a JSON request.'}, 415)
             return
+        if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length', [])) != 1:
+            self.send_json({'error': 'Expected one Content-Length header and no transfer encoding.'}, 400)
+            return
         try:
             length = int(self.headers.get('Content-Length', '-1'))
         except ValueError:
@@ -162,10 +183,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self.connection.settimeout(20)
-            payload = json.loads(self.rfile.read(length))
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError('Incomplete request body.')
+            payload = json.loads(raw)
             self.send_json(process(payload))
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             self.send_json({'error': str(exc)}, 400)
+        except OCRTimeoutError as exc:
+            self.send_json({'error': str(exc)}, 504)
         except TimeoutError:
             self.send_json({'error': 'Request timed out.'}, 408)
         except Exception as exc:
